@@ -2,11 +2,7 @@
 Solemne II - Programación II
 Análisis de indicadores económicos de Chile usando la API pública mindicador.cl
 
-Integrantes:
-    - Luisa Ulloa
-    - Nombre Apellido 2
-    - Nombre Apellido 3
-    - Nombre Apellido 4
+Autora: Luisa Ulloa
 
 API utilizada: https://mindicador.cl  (listado de APIs públicas en Chile, sección Economía)
 Ejecutar:      streamlit run app.py
