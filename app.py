@@ -28,7 +28,7 @@ INDICADORES = {
     "tpm": "Tasa de Política Monetaria (%)",
 }
 DIARIOS = ["dolar", "euro", "uf", "libra_cobre", "bitcoin"]
-PORCENTAJES = ["ipc", "imacec", "tasa_desempleo", "tpm"]  # ya vienen en %, se comparan en puntos
+PORCENTAJES = ["ipc", "imacec", "tasa_desempleo", "tpm"]  # estos ya vienen en %, sacarles % de nuevo daba cualquier cosa
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 AZUL, NARANJO, CELESTE, VERDE, ROJO = "#1F4E79", "#E8702A", "#5B9BD5", "#2E8B57", "#C0392B"
 
@@ -38,6 +38,7 @@ plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False, "axes
 
 
 def num(x, dec=2):
+    # python usa 1,000.50 y en chile se escribe 1.000,50, por eso cambiamos los signos
     return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
@@ -45,7 +46,7 @@ def num(x, dec=2):
 # 1. CONSULTA A LA API (GET)
 # ---------------------------------------------------------------
 def consultar_api(indicador, anio):
-    """GET a mindicador.cl/api/{indicador}/{año}: todos los valores de ese año."""
+    """Hace el GET a mindicador.cl/api/{indicador}/{año} y trae todos los valores de ese año."""
     respuesta = requests.get(f"{URL_API}/{indicador}/{anio}", timeout=30)
     respuesta.raise_for_status()
     datos = json.loads(respuesta.text)
@@ -72,7 +73,7 @@ def intentar(par):
 
 @st.cache_data(ttl=3600)
 def obtener_datos(indicadores, anios):
-    """Pide cada indicador y año a la API en paralelo (8 consultas a la vez) para que cargue rápido."""
+    """Antes era un for normal y se demoraba mucho, con ThreadPoolExecutor se hacen 8 consultas a la vez."""
     pares = [(ind, anio) for ind in indicadores for anio in anios]
     with ThreadPoolExecutor(max_workers=8) as ex:
         respuestas = list(ex.map(intentar, pares))
@@ -89,6 +90,7 @@ def obtener_datos(indicadores, anios):
 # 2. PROCESAMIENTO CON PANDAS
 # ---------------------------------------------------------------
 def limpiar(df):
+    # las fechas vienen como texto con hora y zona horaria, las dejamos solo como fecha
     df["fecha"] = pd.to_datetime(df["fecha"]).dt.tz_localize(None).dt.normalize()
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce")
     df = df.dropna(subset=["valor"]).drop_duplicates(["indicador", "fecha"])
@@ -98,6 +100,7 @@ def limpiar(df):
 
 
 def resumen(df):
+    # recorremos cada indicador y guardamos sus datos principales en una tabla
     filas = []
     for ind, g in df.groupby("indicador"):
         ini, fin = g["valor"].iloc[0], g["valor"].iloc[-1]
@@ -164,7 +167,7 @@ df = limpiar(df)
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["Evolución", "Comparación", "Por mes", "Estadísticas",
                                               "Conversor", "Datos"])
 
-with tab1:  # --- evolución de un indicador
+with tab1:  # grafico de linea de un indicador + cuanto cambia por dia
     c1, c2 = st.columns([3, 1])
     ind = c1.selectbox("Indicador", elegidos, format_func=lambda x: INDICADORES[x])
     ventana = c2.select_slider("Promedio móvil (datos)", [0, 7, 30, 90], value=30)
@@ -199,7 +202,7 @@ with tab1:  # --- evolución de un indicador
              f"{cambios.max():+.2f}% y la mayor caída de {cambios.min():+.2f}%. Subió en "
              f"{(cambios > 0).mean():.0%} de los días.")
 
-with tab2:  # --- comparación entre indicadores
+with tab2:  # base 100: no se podian comparar porque la UF vale 40 mil y el cobre 5
     st.subheader("¿Cuál subió más? Comparación con base 100")
     st.write("Cada indicador tiene una escala distinta (la UF vale más de 40 mil pesos y el cobre unos pocos "
              "dólares), así que se llevan a **base 100**: el primer valor de cada uno vale 100.")
@@ -237,7 +240,7 @@ with tab2:  # --- comparación entre indicadores
         st.pyplot(fig)
         st.caption("Cerca de 1: se mueven juntos. Cerca de -1: cuando uno sube el otro baja. Cerca de 0: no hay relación.")
 
-with tab3:  # --- promedios por año y por mes
+with tab3:  # promedios por año y por mes
     ind3 = st.selectbox("Indicador", elegidos, format_func=lambda x: INDICADORES[x], key="ind3")
     d3 = df[df["indicador"] == ind3]
     col_a, col_b = st.columns(2)
@@ -256,7 +259,7 @@ with tab3:  # --- promedios por año y por mes
     col_b.pyplot(fig)
     st.dataframe(tabla_mes.rename(index=lambda m: MESES[m - 1]).style.format(num).background_gradient(cmap="Blues"))
 
-with tab4:  # --- estadísticas
+with tab4:  # tabla resumen
     st.subheader("Resumen estadístico del período elegido")
     tabla = resumen(df)
     st.dataframe(tabla.style.format({c: num for c in ["Primer valor", "Último valor", "Variación %",
@@ -274,7 +277,7 @@ with tab4:  # --- estadísticas
         dato(f"El que más subió fue <b>{variaciones.idxmax()}</b> ({variaciones.max():+.1f}%) y el que menos "
              f"fue <b>{variaciones.idxmin()}</b> ({variaciones.min():+.1f}%).")
 
-with tab5:  # --- conversor con los valores de hoy
+with tab5:  # conversor, usa los valores de hoy que trae la API
     st.subheader("Conversor con los valores de hoy")
     monedas = {"Pesos chilenos (CLP)": 1, "Dólar (USD)": hoy["dolar"]["valor"], "Euro (EUR)": hoy["euro"]["valor"],
                "UF": hoy["uf"]["valor"], "UTM": hoy["utm"]["valor"]}
@@ -286,7 +289,7 @@ with tab5:  # --- conversor con los valores de hoy
     st.metric(f"{num(monto)} {origen} equivalen a", f"{num(resultado)} {destino}")
     st.caption(f"Valores del {hoy['dolar']['fecha'][:10]} entregados por la API.")
 
-with tab6:  # --- datos y descarga
+with tab6:  # tabla con los datos y boton para descargar
     st.subheader("Datos obtenidos de la API")
     st.write(f"{num(len(df), 0)} registros. Ejemplo de consulta: `GET {URL_API}/{elegidos[0]}/{hasta}`")
     st.dataframe(df[["fecha", "nombre", "valor", "unidad"]], hide_index=True)
